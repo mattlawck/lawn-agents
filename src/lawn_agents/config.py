@@ -24,6 +24,7 @@ DEFAULT_WEEDS_PATH = Path("data/weeds.yaml")
 DEFAULT_PROGRAM_PATH = Path("data/calendar.yaml")
 
 Provider = Literal["gemini", "anthropic"]
+ThinkingLevel = Literal["minimal", "low", "medium", "high"]
 
 
 class LocationConfig(BaseModel):
@@ -255,6 +256,11 @@ class ModelsConfig(BaseModel):
     provider: Provider = "gemini"
     router: str
     synthesizer: str
+    # Gemini 3.x thinking depth per role. None = the model's default
+    # (`minimal` on Gemini 3.5 Flash-Lite). Ignored by the Anthropic
+    # adapter. See ADR 0012.
+    router_thinking_level: ThinkingLevel | None = None
+    synthesizer_thinking_level: ThinkingLevel | None = None
 
 
 class HttpConfig(BaseModel):
