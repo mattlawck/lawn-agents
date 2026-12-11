@@ -139,6 +139,25 @@ class TestBuildChatModelFactory:
         assert isinstance(router, GeminiChat)
         assert isinstance(synth, GeminiChat)
 
+    def test_thinking_level_wired_per_role(self, config_yaml_path: Path) -> None:
+        settings = Settings.load(config_yaml_path)
+        router = build_chat_model("router", settings)
+        synth = build_chat_model("synthesizer", settings)
+        assert isinstance(router, GeminiChat)
+        assert isinstance(synth, GeminiChat)
+        assert router._thinking_level == settings.app.models.router_thinking_level
+        assert synth._thinking_level == settings.app.models.synthesizer_thinking_level
+
+    def test_invalid_thinking_level_rejected(self, config_yaml_path: Path, tmp_path: Path) -> None:
+        text = config_yaml_path.read_text(encoding="utf-8").replace(
+            'synthesizer_thinking_level: "medium"', 'synthesizer_thinking_level: "extreme"'
+        )
+        assert "extreme" in text
+        override = tmp_path / "config.yaml"
+        override.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match="synthesizer_thinking_level"):
+            Settings.load(override)
+
     def test_anthropic_provider_returns_anthropic_adapter(
         self, config_yaml_path: Path, tmp_path: Path
     ) -> None:
@@ -146,8 +165,10 @@ class TestBuildChatModelFactory:
         text = config_yaml_path.read_text(encoding="utf-8").replace(
             'provider: "gemini"', 'provider: "anthropic"'
         )
-        text = text.replace('router: "gemini-2.5-flash"', 'router: "claude-sonnet-4-6"')
-        text = text.replace('synthesizer: "gemini-2.5-pro"', 'synthesizer: "claude-opus-4-7"')
+        text = text.replace('router: "gemini-3.5-flash-lite"', 'router: "claude-sonnet-4-6"')
+        text = text.replace('synthesizer: "gemini-3.8-flash"', 'synthesizer: "claude-opus-4-7"')
+        assert "claude-sonnet-4-6" in text
+        assert "claude-opus-4-7" in text
         override = tmp_path / "config.yaml"
         override.write_text(text, encoding="utf-8")
         settings = Settings.load(override)
@@ -248,6 +269,41 @@ class TestGeminiCompleteStructured:
             adapter.complete_structured(system="sys", user="usr", response_model=_ToyResponse)
 
 
+class TestGeminiThinkingConfig:
+    """`thinking_level` reaches the request config only when set."""
+
+    def _build(self, level: Any) -> _FakeGenAIModels:
+        adapter = GeminiChat(api_key="test-dummy", model="gemini-3.8-flash", thinking_level=level)
+        fake_client = _FakeGenAIClient('{"headline": "ok", "score": 1}')
+        adapter._client = fake_client  # type: ignore[assignment]
+        adapter.complete_text(system="sys", user="usr")
+        return fake_client.models
+
+    def test_level_set_on_request(self) -> None:
+        fake = self._build("medium")
+        assert fake.last_kwargs is not None
+        thinking = fake.last_kwargs["config"].thinking_config
+        assert thinking is not None
+        assert str(getattr(thinking.thinking_level, "value", thinking.thinking_level)).lower() == (
+            "medium"
+        )
+
+    def test_unset_leaves_model_default(self) -> None:
+        fake = self._build(None)
+        assert fake.last_kwargs is not None
+        assert fake.last_kwargs["config"].thinking_config is None
+
+    def test_structured_also_carries_level(self) -> None:
+        adapter = GeminiChat(api_key="test-dummy", model="gemini-3.8-flash", thinking_level="high")
+        fake_client = _FakeGenAIClient('{"headline": "ok", "score": 1}')
+        adapter._client = fake_client  # type: ignore[assignment]
+        adapter.complete_structured(system="s", user="u", response_model=_ToyResponse)
+        assert fake_client.models.last_kwargs is not None
+        config = fake_client.models.last_kwargs["config"]
+        assert config.thinking_config is not None
+        assert config.response_mime_type == "application/json"
+
+
 class TestGeminiClientRetryConfig:
     """Regression: the Gemini client must be constructed with retry enabled.
 
@@ -309,6 +365,7 @@ class _FakeGeminiUsageMetadata:
         self.prompt_token_count = 100
         self.candidates_token_count = 200
         self.cached_content_token_count = 0
+        self.thoughts_token_count = 50
         self.total_token_count = 300
 
 
@@ -334,9 +391,10 @@ class _FakeAnthropicResponse:
 
 
 class _FakeCacheRecord:
-    def __init__(self, name: str, display_name: str) -> None:
+    def __init__(self, name: str, display_name: str, model: str) -> None:
         self.name = name
         self.display_name = display_name
+        self.model = model
 
 
 class _FakeGenAICaches:
@@ -358,7 +416,7 @@ class _FakeGenAICaches:
         config = kwargs["config"]
         display_name = getattr(config, "display_name", "anon")
         name = f"caches/{display_name}-name"
-        record = _FakeCacheRecord(name=name, display_name=display_name)
+        record = _FakeCacheRecord(name=name, display_name=display_name, model=kwargs["model"])
         self.records.append(record)
         return record
 
@@ -421,10 +479,11 @@ class TestGeminiCaching:
         replication of the SDK's schema-injection logic to seed.
         """
         adapter, fake = self._build_adapter(response_text="ad-hoc")
-        digest = hashlib.sha256(b"PRESEEDED_SYS").hexdigest()[:16]
+        digest = hashlib.sha256(f"{adapter._model}\nPRESEEDED_SYS".encode()).hexdigest()[:16]
         existing = _FakeCacheRecord(
             name=f"caches/preseeded-{digest}",
             display_name=f"lawn-agents-{digest}",
+            model=f"models/{adapter._model}",
         )
         fake.caches.records.append(existing)
 
@@ -434,6 +493,34 @@ class TestGeminiCaching:
         assert fake.caches.create_calls == []
         config = fake.models.last_kwargs["config"]  # type: ignore[index]
         assert config.cached_content == existing.name
+
+    def test_other_models_cache_is_never_reused(self) -> None:
+        """Regression: a cache bound to another model must not be reused.
+
+        Gemini rejects GenerateContent when the CachedContent's model
+        differs (400 INVALID_ARGUMENT). Before the fix, the display name
+        hashed only the system text, so swapping the synthesizer model
+        broke every answer until the old cache expired.
+        """
+        adapter, fake = self._build_adapter(response_text="ad-hoc")
+        for other_digest in (
+            hashlib.sha256(b"SYS").hexdigest()[:16],  # legacy text-only key
+            hashlib.sha256(f"{adapter._model}\nSYS".encode()).hexdigest()[:16],  # same key
+        ):
+            fake.caches.records.append(
+                _FakeCacheRecord(
+                    name=f"caches/other-{other_digest}",
+                    display_name=f"lawn-agents-{other_digest}",
+                    model="models/some-other-model",
+                )
+            )
+
+        adapter.complete_text(system="SYS", user="q")
+
+        assert len(fake.caches.create_calls) == 1
+        assert fake.caches.create_calls[0]["model"] == f"models/{adapter._model}"
+        config = fake.models.last_kwargs["config"]  # type: ignore[index]
+        assert not config.cached_content.startswith("caches/other-")
 
     def test_create_failure_falls_back_to_system_instruction(self) -> None:
         adapter, fake = self._build_adapter()
@@ -583,6 +670,7 @@ class TestUsageLogging:
         assert event["input_tokens"] == 100
         assert event["output_tokens"] == 200
         assert event["total_tokens"] == 300
+        assert event["thoughts_tokens"] == 50
         assert event["model"] == "gemini-2.5-flash"
         assert event["op"] == "complete_structured"
 

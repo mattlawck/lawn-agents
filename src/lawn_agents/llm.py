@@ -17,7 +17,9 @@ from pydantic import BaseModel
 from lawn_agents.logging import get_logger
 
 if TYPE_CHECKING:
-    from lawn_agents.config import Settings
+    from google.genai import types as genai_types
+
+    from lawn_agents.config import Settings, ThinkingLevel
 
 ChatRole = Literal["router", "synthesizer"]
 
@@ -57,12 +59,16 @@ class ChatModel(Protocol):
 class GeminiChat:
     """`ChatModel` backed by Google's `google-genai` SDK (AI Studio or Vertex)."""
 
-    def __init__(self, *, api_key: str, model: str) -> None:
+    def __init__(
+        self, *, api_key: str, model: str, thinking_level: ThinkingLevel | None = None
+    ) -> None:
         """Initialize the Gemini client.
 
         Args:
             api_key: AI Studio API key.
-            model: Model ID, e.g. `gemini-2.5-flash` or `gemini-2.5-pro`.
+            model: Model ID, e.g. `gemini-3.5-flash-lite` or `gemini-3.8-flash`.
+            thinking_level: Gemini 3.x `thinking_level`. None leaves the
+                model default in place (`minimal` on 3.5 Flash-Lite).
         """
         from google import genai
         from google.genai import types
@@ -77,6 +83,7 @@ class GeminiChat:
             http_options=types.HttpOptions(retry_options=types.HttpRetryOptions()),
         )
         self._model = model
+        self._thinking_level = thinking_level
         # In-process cache of (system_instruction hash → server-side cache.name).
         # Populated lazily on first call. See `_get_or_create_system_cache`.
         self._cache_by_hash: dict[str, str] = {}
@@ -92,11 +99,13 @@ class GeminiChat:
            `display_name` so future invocations can find this one.
 
         Returns None if cache creation fails. The most common reason is the
-        2,048-token minimum for Gemini 2.5 Flash/Pro: short prompts (e.g., the
+        model's minimum cacheable token count: short prompts (e.g., the
         router system) silently fall through to the uncached path. The caller
         should pass `system_instruction` directly in that case.
         """
-        digest = hashlib.sha256(system_instruction.encode("utf-8")).hexdigest()[:16]
+        # Caches are bound to one model server-side; reusing another model's
+        # cache is a 400. Key on model + text so a model swap never collides.
+        digest = hashlib.sha256(f"{self._model}\n{system_instruction}".encode()).hexdigest()[:16]
         if digest in self._cache_by_hash:
             return self._cache_by_hash[digest]
 
@@ -106,6 +115,7 @@ class GeminiChat:
             for cached in self._client.caches.list():
                 if (
                     getattr(cached, "display_name", None) == display_name
+                    and getattr(cached, "model", None) == f"models/{self._model}"
                     and cached.name is not None
                 ):
                     self._cache_by_hash[digest] = cached.name
@@ -131,7 +141,7 @@ class GeminiChat:
                 ),
             )
         except Exception as exc:
-            # The 2,048-token minimum is the usual culprit; we don't differentiate
+            # The minimum-token threshold is the usual culprit; we don't differentiate
             # because the fallback is the same in every failure case.
             log.info("llm.gemini_cache_skip", model=self._model, error=str(exc))
             return None
@@ -142,16 +152,27 @@ class GeminiChat:
         log.info("llm.gemini_cache_created", model=self._model, cache_name=cache.name)
         return cache.name
 
-    def complete_text(self, *, system: str, user: str) -> str:
-        """See `ChatModel.complete_text`."""
+    def _generate_config(
+        self, system: str, *, response_mime_type: str | None = None
+    ) -> genai_types.GenerateContentConfig:
+        """Build the request config: cached or inline system, plus thinking."""
         from google.genai import types
 
         cache_name = self._get_or_create_system_cache(system)
-        config = (
-            types.GenerateContentConfig(cached_content=cache_name)
-            if cache_name
-            else types.GenerateContentConfig(system_instruction=system)
+        return types.GenerateContentConfig(
+            cached_content=cache_name,
+            system_instruction=None if cache_name else system,
+            response_mime_type=response_mime_type,
+            thinking_config=(
+                types.ThinkingConfig(thinking_level=self._thinking_level)  # type: ignore[arg-type]
+                if self._thinking_level
+                else None
+            ),
         )
+
+    def complete_text(self, *, system: str, user: str) -> str:
+        """See `ChatModel.complete_text`."""
+        config = self._generate_config(system)
         response = self._client.models.generate_content(
             model=self._model,
             contents=user,
@@ -164,8 +185,6 @@ class GeminiChat:
         self, *, system: str, user: str, response_model: type[T]
     ) -> T:
         """See `ChatModel.complete_structured`."""
-        from google.genai import types
-
         # Gemini's response_schema rejects Pydantic v2's `additionalProperties`
         # and `$ref`s. Embed the schema in the prompt and validate with
         # Pydantic; the orchestrator handles parse errors via re-prompt-then-refuse.
@@ -175,18 +194,7 @@ class GeminiChat:
             "Reply with ONLY a JSON object matching this schema "
             f"(no prose, no code fences):\n{schema_hint}"
         )
-        cache_name = self._get_or_create_system_cache(system_with_schema)
-        config = (
-            types.GenerateContentConfig(
-                cached_content=cache_name,
-                response_mime_type="application/json",
-            )
-            if cache_name
-            else types.GenerateContentConfig(
-                system_instruction=system_with_schema,
-                response_mime_type="application/json",
-            )
-        )
+        config = self._generate_config(system_with_schema, response_mime_type="application/json")
         response = self._client.models.generate_content(
             model=self._model,
             contents=user,
@@ -317,7 +325,11 @@ def build_chat_model(role: ChatRole, settings: Settings) -> ChatModel:
             is missing.
     """
     provider = settings.app.models.provider
-    model_id = settings.app.models.router if role == "router" else settings.app.models.synthesizer
+    models = settings.app.models
+    model_id = models.router if role == "router" else models.synthesizer
+    thinking_level = (
+        models.router_thinking_level if role == "router" else models.synthesizer_thinking_level
+    )
 
     if provider == "gemini":
         if settings.gemini_api_key is None:
@@ -326,6 +338,7 @@ def build_chat_model(role: ChatRole, settings: Settings) -> ChatModel:
         return GeminiChat(
             api_key=settings.gemini_api_key.get_secret_value(),
             model=model_id,
+            thinking_level=thinking_level,
         )
     if provider == "anthropic":
         if settings.anthropic_api_key is None:
@@ -358,6 +371,9 @@ def _log_gemini_usage(model: str, op: str, response: object) -> None:
         op=op,
         input_tokens=getattr(usage, "prompt_token_count", None),
         output_tokens=getattr(usage, "candidates_token_count", None),
+        # Thinking tokens bill at the output rate but are not in
+        # candidates_token_count.
+        thoughts_tokens=getattr(usage, "thoughts_token_count", None),
         cached_tokens=getattr(usage, "cached_content_token_count", None),
         total_tokens=getattr(usage, "total_token_count", None),
     )
