@@ -8,6 +8,7 @@ dies fast with a clear error.
 
 from __future__ import annotations
 
+import os
 from datetime import date
 from pathlib import Path
 from typing import Literal, Self
@@ -19,6 +20,33 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from lawn_agents.models import ChemicalsConfig, ProgramConfig, WeedsConfig
 
 DEFAULT_CONFIG_PATH = Path("config.yaml")
+
+
+def confine_to_cwd(path: Path) -> Path:
+    """Resolve `path` and reject it unless it sits inside the working directory.
+
+    The CLI runs as the invoking user, so this is not a privilege boundary
+    today. It exists for the case where something other than a human
+    composes the arguments — an LLM agent driving a CLI could otherwise
+    be steered into `--config ../../.ssh/id_rsa`, and a Pydantic error
+    would echo part of that file. Written in SonarCloud's documented
+    sanitizer shape (realpath + separator-terminated prefix) so the taint
+    analysis behind rule S8707 recognizes it.
+
+    Every entry point that takes a config path from argv must call this
+    before `Settings.load` (`lawn-agents` and `scripts/ingest_corpus.py`).
+
+    Raises:
+        ValueError: If the resolved path escapes the working directory.
+    """
+    resolved = os.path.realpath(path)
+    base_dir = os.path.realpath(Path.cwd())
+    if resolved != base_dir and not resolved.startswith(base_dir + os.sep):
+        msg = f"--config {str(path)!r} is outside the working directory {base_dir!r}"
+        raise ValueError(msg)
+    return Path(resolved)
+
+
 DEFAULT_CHEMICALS_PATH = Path("data/chemicals.yaml")
 DEFAULT_WEEDS_PATH = Path("data/weeds.yaml")
 DEFAULT_PROGRAM_PATH = Path("data/calendar.yaml")
