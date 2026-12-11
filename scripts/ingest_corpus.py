@@ -11,7 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from lawn_agents.config import DEFAULT_CONFIG_PATH, Settings
+from lawn_agents.config import DEFAULT_CONFIG_PATH, Settings, confine_to_cwd
 from lawn_agents.ingest import IngestReport, ingest
 from lawn_agents.logging import configure as configure_logging
 
@@ -34,7 +34,12 @@ def main() -> int:
     args = parser.parse_args()
 
     configure_logging()
-    settings = Settings.load(args.config)
+    try:
+        config_path = confine_to_cwd(args.config)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    settings = Settings.load(config_path)
     report = ingest(settings.app)
     _print_report(report)
     return 0 if not report.sources_failed else 1
