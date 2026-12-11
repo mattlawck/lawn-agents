@@ -38,8 +38,10 @@ class TestSettingsLoader:
     def test_provider_and_models_pinned(self, config_yaml_path: Path) -> None:
         settings = Settings.load(config_yaml_path)
         assert settings.app.models.provider == "gemini"
-        assert "flash" in settings.app.models.router
-        assert "pro" in settings.app.models.synthesizer
+        assert settings.app.models.router == "gemini-3.5-flash-lite"
+        assert settings.app.models.synthesizer == "gemini-3.8-flash"
+        assert settings.app.models.router_thinking_level == "minimal"
+        assert settings.app.models.synthesizer_thinking_level == "medium"
 
     def test_secret_is_secret(self, config_yaml_path: Path) -> None:
         settings = Settings.load(config_yaml_path)

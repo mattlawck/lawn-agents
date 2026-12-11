@@ -8,7 +8,8 @@ only three points: intent routing, the relevance gate that fires on
 ambiguous retrieval, and final synthesis.
 
 Model IDs are config, not code (ADR 0006). The shipped default is
-Gemini 2.5 Flash for both the router and the synthesizer; switching to
+Gemini 3.5 Flash-Lite for the router and Gemini 3.8 Flash for the
+synthesizer, each with its own `thinking_level` (ADR 0012); switching to
 Claude Sonnet + Opus is a two-line change in `config.yaml`. Everything
 below refers to roles ("router", "synthesizer"), not to specific models.
 

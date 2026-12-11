@@ -228,8 +228,12 @@ models:
   # tier via AI Studio) or `anthropic`. Swap at any time without code
   # changes; the corresponding *_API_KEY must be present in `.env`.
   provider: "gemini"
-  router: "gemini-2.5-flash"
-  synthesizer: "gemini-2.5-pro"
+  router: "gemini-3.5-flash-lite"
+  synthesizer: "gemini-3.8-flash"
+  # Gemini 3.x thinking depth: minimal | low | medium | high. Omit for
+  # the model default (minimal on Flash-Lite). See ADR 0012.
+  router_thinking_level: "minimal"
+  synthesizer_thinking_level: "medium"
   # Anthropic alternatives (use with provider: anthropic):
   #   router: "claude-sonnet-4-6"
   #   synthesizer: "claude-opus-4-7"

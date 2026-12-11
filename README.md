@@ -43,14 +43,15 @@ flowchart LR
     weather --> synth
     soil --> synth
     drought --> synth
-    kn --> synth[Synthesizer<br/>Gemini 2.5 Pro<br/>or Claude Opus]
+    kn --> synth[Synthesizer<br/>Gemini 3.8 Flash<br/>or Claude Opus]
 
     synth --> validate[Pydantic guardrail:<br/>citations required on<br/>chemical recommendations]
     validate --> notify[notify.py<br/>console / email / SMS]
 ```
 
 Model provider is swappable behind a `ChatModel` Protocol (ADR 0006). Default
-is Gemini 2.5 Flash (router) + Gemini 2.5 Pro (synthesizer) for cost; switch
+is Gemini 3.5 Flash-Lite (router) + Gemini 3.8 Flash (synthesizer), with a
+per-role thinking level (ADR 0012); switch
 to Claude Sonnet + Opus by editing one line in `config.yaml`.
 
 External I/O is isolated to the `agents/*.py` modules. Each fails closed to
