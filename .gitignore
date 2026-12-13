@@ -38,7 +38,7 @@ pip-wheel-metadata/
 .coverage
 .coverage.*
 htmlcov/
-# coverage.xml is produced by pytest and consumed by the Sonar job in CI;
+# coverage.xml is produced by pytest (SonarCloud Automatic Analysis doesn't import it);
 # kept gitignored so devs don't accidentally commit a stale snapshot.
 coverage.xml
 .tox/
