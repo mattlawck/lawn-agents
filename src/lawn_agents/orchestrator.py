@@ -13,8 +13,7 @@ The orchestrator is the only module that sees the full pipeline:
    validation failure, re-prompt once with the error inline, then
    surface a refusal.
 
-Provider selection (Gemini vs. Anthropic) is decoupled behind the
-`ChatModel` Protocol in `lawn_agents.llm`. See ADR 0006.
+Model calls go through the `ChatModel` Protocol in `lawn_agents.llm`.
 """
 
 from __future__ import annotations

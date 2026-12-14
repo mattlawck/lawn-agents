@@ -35,9 +35,8 @@ class TestSettingsLoader:
         allowed = set(settings.app.research.domain_allowlist)
         assert required.issubset(allowed)
 
-    def test_provider_and_models_pinned(self, config_yaml_path: Path) -> None:
+    def test_models_pinned(self, config_yaml_path: Path) -> None:
         settings = Settings.load(config_yaml_path)
-        assert settings.app.models.provider == "gemini"
         assert settings.app.models.router == "gemini-3.5-flash-lite"
         assert settings.app.models.synthesizer == "gemini-3.8-flash"
         assert settings.app.models.router_thinking_level == "minimal"
@@ -53,7 +52,7 @@ class TestSettingsLoader:
         with pytest.raises(FileNotFoundError):
             Settings.load(tmp_path / "does-not-exist.yaml")
 
-    def test_missing_key_for_selected_provider_raises(
+    def test_missing_gemini_key_raises(
         self, config_yaml_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.delenv("GEMINI_API_KEY", raising=False)

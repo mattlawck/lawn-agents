@@ -43,16 +43,15 @@ flowchart LR
     weather --> synth
     soil --> synth
     drought --> synth
-    kn --> synth[Synthesizer<br/>Gemini 3.8 Flash<br/>or Claude Opus]
+    kn --> synth[Synthesizer<br/>Gemini 3.8 Flash]
 
     synth --> validate[Pydantic guardrail:<br/>citations required on<br/>chemical recommendations]
     validate --> notify[notify.py<br/>console / email / SMS]
 ```
 
-Model provider is swappable behind a `ChatModel` Protocol (ADR 0006). Default
-is Gemini 3.5 Flash-Lite (router) + Gemini 3.8 Flash (synthesizer), with a
-per-role thinking level (ADR 0012); switch
-to Claude Sonnet + Opus by editing one line in `config.yaml`.
+Models are Gemini 3.5 Flash-Lite (router) + Gemini 3.8 Flash (synthesizer),
+with a per-role thinking level (ADR 0012). Model calls go through a small
+`ChatModel` Protocol, so another provider would be one new class (ADR 0013).
 
 External I/O is isolated to the `agents/*.py` modules. Each fails closed to
 `None` so a flaky NWS endpoint can't kill the whole run — the synthesizer is
@@ -75,8 +74,7 @@ uv sync --all-extras --dev
 # 3. Configure
 cp .env.example .env
 # Edit .env and paste your GEMINI_API_KEY from aistudio.google.com
-# (free-tier works). Or switch to Anthropic in config.yaml and use
-# ANTHROPIC_API_KEY instead — see docs/adr/0006-provider-abstraction.md.
+# (free-tier works).
 
 # 4. Copy the example config and edit for your location/cultivar/frost dates.
 # Your config.yaml stays local (gitignored); the committed file is
@@ -132,9 +130,8 @@ routing, notify sinks. Schema is defined in
 [`src/lawn_agents/config.py`](src/lawn_agents/config.py) and validated by
 Pydantic at startup.
 
-`.env` holds secrets only — `GEMINI_API_KEY` by default, or
-`ANTHROPIC_API_KEY` if you flip `models.provider` to `anthropic` in
-`config.yaml`.
+`.env` holds secrets only: `GEMINI_API_KEY`, plus `TODOIST_API_TOKEN` if
+the watchdog is enabled.
 
 ## The weekly watchdog
 

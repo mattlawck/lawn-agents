@@ -53,4 +53,3 @@ jobs:
         env:
           # Tests must not hit the network — recorded cassettes only.
           GEMINI_API_KEY: "test-dummy"
-          ANTHROPIC_API_KEY: "sk-ant-test-dummy"

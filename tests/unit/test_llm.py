@@ -11,7 +11,6 @@ from pydantic import BaseModel
 
 from lawn_agents.config import Settings
 from lawn_agents.llm import (
-    AnthropicChat,
     ChatModel,
     GeminiChat,
     build_chat_model,
@@ -23,62 +22,11 @@ from lawn_agents.llm import (
 class TestClassifyLlmError:
     """`classify_llm_error` returns (event_suffix, user_reason) per failure mode.
 
-    Anthropic docs explicitly recommend catching typed SDK classes
-    rather than string-matching error messages. This classifier keeps
-    the orchestrator + planner decoupled from SDK types (per ADR 0006)
-    while still giving discriminated structlog events and actionable
+    Matches on typed SDK error classes rather than message strings, so
+    the orchestrator and planner stay decoupled from SDK types while
+    still getting discriminated structlog events and actionable
     user-facing refusal messages.
     """
-
-    def test_anthropic_authentication_error(self) -> None:
-        import anthropic
-        import httpx
-
-        # Construct via __new__ to skip the SDK's required-args constructor
-        # — we only care about isinstance dispatch in the classifier.
-        exc = anthropic.AuthenticationError.__new__(anthropic.AuthenticationError)
-        Exception.__init__(exc, "bad key")
-        # Required attribute access by some str(exc) paths in newer SDKs.
-        exc.message = "bad key"
-        exc.response = httpx.Response(401)
-        suffix, reason = classify_llm_error(exc)
-        assert suffix == "auth_failed"
-        assert "ANTHROPIC_API_KEY" in reason
-
-    def test_anthropic_rate_limit_error(self) -> None:
-        import anthropic
-        import httpx
-
-        exc = anthropic.RateLimitError.__new__(anthropic.RateLimitError)
-        Exception.__init__(exc, "rate limited")
-        exc.message = "rate limited"
-        exc.response = httpx.Response(429)
-        suffix, reason = classify_llm_error(exc)
-        assert suffix == "rate_limited"
-        assert "try again" in reason.lower()
-
-    def test_anthropic_internal_server_error(self) -> None:
-        import anthropic
-        import httpx
-
-        exc = anthropic.InternalServerError.__new__(anthropic.InternalServerError)
-        Exception.__init__(exc, "5xx")
-        exc.message = "5xx"
-        exc.response = httpx.Response(500)
-        suffix, reason = classify_llm_error(exc)
-        assert suffix == "server_error"
-        assert "Anthropic" in reason
-
-    def test_anthropic_connection_error(self) -> None:
-        import anthropic
-
-        exc = anthropic.APIConnectionError(
-            message="connect failed",
-            request=None,  # type: ignore[arg-type]
-        )
-        suffix, reason = classify_llm_error(exc)
-        assert suffix == "connection_failed"
-        assert "network" in reason.lower()
 
     def test_gemini_server_error(self) -> None:
         from google.genai import errors as genai_errors
@@ -130,9 +78,9 @@ class TestParseRouterIntent:
 
 
 class TestBuildChatModelFactory:
-    """`build_chat_model` picks the right adapter based on settings."""
+    """`build_chat_model` builds a Gemini adapter per role from settings."""
 
-    def test_gemini_provider_returns_gemini_adapter(self, config_yaml_path: Path) -> None:
+    def test_returns_gemini_adapter(self, config_yaml_path: Path) -> None:
         settings = Settings.load(config_yaml_path)
         router = build_chat_model("router", settings)
         synth = build_chat_model("synthesizer", settings)
@@ -158,23 +106,6 @@ class TestBuildChatModelFactory:
         with pytest.raises(ValueError, match="synthesizer_thinking_level"):
             Settings.load(override)
 
-    def test_anthropic_provider_returns_anthropic_adapter(
-        self, config_yaml_path: Path, tmp_path: Path
-    ) -> None:
-        # Write a one-off YAML overriding only the provider/model IDs.
-        text = config_yaml_path.read_text(encoding="utf-8").replace(
-            'provider: "gemini"', 'provider: "anthropic"'
-        )
-        text = text.replace('router: "gemini-3.5-flash-lite"', 'router: "claude-sonnet-4-6"')
-        text = text.replace('synthesizer: "gemini-3.8-flash"', 'synthesizer: "claude-opus-4-7"')
-        assert "claude-sonnet-4-6" in text
-        assert "claude-opus-4-7" in text
-        override = tmp_path / "config.yaml"
-        override.write_text(text, encoding="utf-8")
-        settings = Settings.load(override)
-        router = build_chat_model("router", settings)
-        assert isinstance(router, AnthropicChat)
-
     def test_missing_gemini_key_raises(
         self, config_yaml_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -184,18 +115,12 @@ class TestBuildChatModelFactory:
 
 
 class TestChatModelProtocolSatisfaction:
-    """Both adapters structurally satisfy the `ChatModel` Protocol."""
+    """The Gemini adapter structurally satisfies the `ChatModel` Protocol."""
 
     def test_gemini_is_chat_model(self) -> None:
         adapter = GeminiChat(api_key="test-dummy", model="gemini-2.5-flash")
         # `isinstance` against a non-runtime Protocol won't work; use
         # the duck-typed contract instead.
-        chat: ChatModel = adapter
-        assert callable(chat.complete_text)
-        assert callable(chat.complete_structured)
-
-    def test_anthropic_is_chat_model(self) -> None:
-        adapter = AnthropicChat(api_key="sk-ant-test-dummy", model="claude-sonnet-4-6")
         chat: ChatModel = adapter
         assert callable(chat.complete_text)
         assert callable(chat.complete_structured)
@@ -341,28 +266,6 @@ class TestGeminiClientRetryConfig:
         assert http_options.api_version == "v1beta"
 
 
-class TestAnthropicClientConfig:
-    """Anthropic client should use a 60s timeout, not the 10-min SDK default."""
-
-    def test_client_constructed_with_60s_timeout(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import anthropic
-
-        captured: dict[str, Any] = {}
-
-        original_init = anthropic.Anthropic.__init__
-
-        def spy_init(self: Any, **kwargs: Any) -> None:
-            captured.update(kwargs)
-
-        monkeypatch.setattr(anthropic.Anthropic, "__init__", spy_init)
-        try:
-            AnthropicChat(api_key="sk-ant-test-dummy", model="claude-sonnet-4-6")
-        finally:
-            monkeypatch.setattr(anthropic.Anthropic, "__init__", original_init)
-
-        assert captured.get("timeout") == 60.0
-
-
 class _FakeGeminiUsageMetadata:
     def __init__(self) -> None:
         self.prompt_token_count = 100
@@ -376,21 +279,6 @@ class _FakeGeminiResponseWithUsage:
     def __init__(self, text: str) -> None:
         self.text = text
         self.usage_metadata = _FakeGeminiUsageMetadata()
-
-
-class _FakeAnthropicUsage:
-    def __init__(self) -> None:
-        self.input_tokens = 100
-        self.output_tokens = 200
-        self.cache_read_input_tokens = 0
-        self.cache_creation_input_tokens = 0
-
-
-class _FakeAnthropicResponse:
-    def __init__(self) -> None:
-        self.usage = _FakeAnthropicUsage()
-        self.content: list[Any] = []
-        self._request_id = "req_test_123"
 
 
 class _FakeCacheRecord:
@@ -552,111 +440,8 @@ class TestGeminiCaching:
         assert config.cached_content is not None
 
 
-class _FakeAnthropicTextBlock:
-    type = "text"
-    text = "ad-hoc"
-
-
-class _FakeAnthropicToolUseBlock:
-    type = "tool_use"
-
-    def __init__(self, payload: dict[str, Any]) -> None:
-        self.input = payload
-
-
-class _FakeAnthropicResponseShape:
-    """Minimal stub matching the bits of `Message` our adapter consumes."""
-
-    def __init__(self, content: list[Any]) -> None:
-        self.content = content
-        self.usage = _FakeAnthropicUsage()
-        self._request_id = "req_test_abc"
-
-
-class _FakeAnthropicMessages:
-    def __init__(self, response: _FakeAnthropicResponseShape) -> None:
-        self._response = response
-        self.last_kwargs: dict[str, Any] | None = None
-
-    def create(self, **kwargs: Any) -> _FakeAnthropicResponseShape:
-        self.last_kwargs = kwargs
-        return self._response
-
-
-class _FakeAnthropicClient:
-    def __init__(self, response: _FakeAnthropicResponseShape) -> None:
-        self.messages = _FakeAnthropicMessages(response)
-
-
-class TestAnthropicPromptCaching:
-    """`AnthropicChat` must send system + tools with `cache_control: ephemeral`.
-
-    Cache reads bill at 0.1x base input cost (per Anthropic docs). The
-    SDK silently ignores `cache_control` when the prompt is below the
-    minimum cacheable-token threshold, so we always tag it — no code
-    complexity for threshold management. See ADR 0006 + PR description.
-    """
-
-    def _build_adapter_with_text(self) -> tuple[AnthropicChat, _FakeAnthropicMessages]:
-        adapter = AnthropicChat(api_key="sk-ant-test-dummy", model="claude-sonnet-4-6")
-        fake = _FakeAnthropicClient(
-            _FakeAnthropicResponseShape(content=[_FakeAnthropicTextBlock()])
-        )
-        adapter._client = fake  # type: ignore[assignment]
-        return adapter, fake.messages
-
-    def _build_adapter_with_tool_use(
-        self, payload: dict[str, Any]
-    ) -> tuple[AnthropicChat, _FakeAnthropicMessages]:
-        adapter = AnthropicChat(api_key="sk-ant-test-dummy", model="claude-sonnet-4-6")
-        fake = _FakeAnthropicClient(
-            _FakeAnthropicResponseShape(content=[_FakeAnthropicToolUseBlock(payload)])
-        )
-        adapter._client = fake  # type: ignore[assignment]
-        return adapter, fake.messages
-
-    def test_complete_text_sends_system_as_cached_block(self) -> None:
-        adapter, fake = self._build_adapter_with_text()
-        adapter.complete_text(system="sys instructions", user="q")
-        assert fake.last_kwargs is not None
-        sent_system = fake.last_kwargs["system"]
-        assert isinstance(sent_system, list)
-        assert len(sent_system) == 1
-        block = sent_system[0]
-        assert block["type"] == "text"
-        assert block["text"] == "sys instructions"
-        assert block["cache_control"] == {"type": "ephemeral"}
-
-    def test_complete_structured_caches_system_and_tool(self) -> None:
-        adapter, fake = self._build_adapter_with_tool_use({"headline": "ok", "score": 7})
-        adapter.complete_structured(system="sys", user="q", response_model=_ToyResponse)
-        assert fake.last_kwargs is not None
-        sent_system = fake.last_kwargs["system"]
-        sent_tools = fake.last_kwargs["tools"]
-
-        # System block carries cache_control.
-        assert sent_system[0]["cache_control"] == {"type": "ephemeral"}
-
-        # Single tool with cache_control on the (last and only) tool definition,
-        # which per Anthropic's docs caches the whole tools block.
-        assert len(sent_tools) == 1
-        assert sent_tools[0]["name"] == "respond"
-        assert sent_tools[0]["cache_control"] == {"type": "ephemeral"}
-
-    def test_complete_text_still_returns_text(self) -> None:
-        adapter, _ = self._build_adapter_with_text()
-        out = adapter.complete_text(system="sys", user="q")
-        assert out == "ad-hoc"
-
-    def test_complete_structured_still_parses_tool_use(self) -> None:
-        adapter, _ = self._build_adapter_with_tool_use({"headline": "ok", "score": 7})
-        result = adapter.complete_structured(system="sys", user="q", response_model=_ToyResponse)
-        assert result.headline == "ok"
-        assert result.score == 7
-
-
 class TestUsageLogging:
-    """Each adapter logs token usage (and Anthropic request_id) per call."""
+    """The Gemini adapter logs token usage per call."""
 
     def test_gemini_logs_usage(self) -> None:
         import structlog
@@ -677,32 +462,14 @@ class TestUsageLogging:
         assert event["model"] == "gemini-2.5-flash"
         assert event["op"] == "complete_structured"
 
-    def test_anthropic_logs_usage_and_request_id(self) -> None:
-        import structlog
-
-        from lawn_agents.llm import _log_anthropic_usage
-
-        with structlog.testing.capture_logs() as captured:
-            _log_anthropic_usage(
-                "claude-sonnet-4-6", "complete_structured", _FakeAnthropicResponse()
-            )
-        events = [e for e in captured if e.get("event") == "llm.anthropic_usage"]
-        assert len(events) == 1
-        event = events[0]
-        assert event["input_tokens"] == 100
-        assert event["output_tokens"] == 200
-        assert event["request_id"] == "req_test_123"
-        assert event["model"] == "claude-sonnet-4-6"
-
     def test_no_usage_attribute_no_log(self) -> None:
         import structlog
 
-        from lawn_agents.llm import _log_anthropic_usage, _log_gemini_usage
+        from lawn_agents.llm import _log_gemini_usage
 
         class _Bare:
             pass
 
         with structlog.testing.capture_logs() as captured:
             _log_gemini_usage("m", "op", _Bare())
-            _log_anthropic_usage("m", "op", _Bare())
         assert not [e for e in captured if "_usage" in e.get("event", "")]
