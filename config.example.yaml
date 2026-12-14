@@ -18,6 +18,9 @@ location:
   # Run once without it; the log tells you which triplet to paste here.
   # scan_station_triplet: "2038:SC:SCAN"
   usda_zone: "8a"
+  # IANA timezone. Calendar dates ("is this task overdue?", the planner's
+  # <today>) use this zone, never UTC. Defaults to America/New_York.
+  timezone: "America/New_York"
 
 # Phase 1 advises a single subject (the lawn). Future phases will add trees
 # and shrubs as additional subjects; the schema below shows the intended

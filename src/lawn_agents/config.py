@@ -12,9 +12,18 @@ import os
 from datetime import date
 from pathlib import Path
 from typing import Literal, Self
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from lawn_agents.models import ChemicalsConfig, ProgramConfig, WeedsConfig
@@ -79,6 +88,25 @@ class LocationConfig(BaseModel):
         ),
     )
     usda_zone: str
+    timezone: str = Field(
+        default="America/New_York",
+        description=(
+            "IANA timezone of the lawn, e.g. 'America/New_York'. Every "
+            "calendar date (task overdue checks, the planner's <today>, "
+            "data-window ends) is derived in this zone, not UTC — see "
+            "lawn_agents.clock and issue #91."
+        ),
+    )
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            msg = f"unknown IANA timezone {value!r}"
+            raise ValueError(msg) from exc
+        return value
 
 
 class SubjectConfig(BaseModel):

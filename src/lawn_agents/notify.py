@@ -14,6 +14,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
 
+from lawn_agents import clock
 from lawn_agents.logging import get_logger
 
 if TYPE_CHECKING:
@@ -21,7 +22,7 @@ if TYPE_CHECKING:
     from datetime import date
     from typing import TextIO
 
-    from lawn_agents.config import AppConfig, SinkName
+    from lawn_agents.config import AppConfig, LocationConfig, SinkName
     from lawn_agents.models import CalendarItem, Citation, Recommendation
 
 log = get_logger(__name__)
@@ -43,15 +44,20 @@ class ConsoleSink:
     end so users can verify every chemical claim.
     """
 
-    def __init__(self, *, file: TextIO | None = None) -> None:
+    def __init__(
+        self, *, file: TextIO | None = None, location: LocationConfig | None = None
+    ) -> None:
         """Build a console.
 
         Args:
             file: Optional file-like sink for the rich `Console`. Tests
                 pass `io.StringIO`; production leaves it None and rich
                 writes to stdout.
+            location: Configured location, so "this month" is judged
+                against the lawn's calendar date. None falls back to UTC.
         """
         self._console = Console(file=file, force_terminal=False, record=False)
+        self._location = location
 
     def emit(self, recommendation: Recommendation) -> None:
         """See `Sink.emit`."""
@@ -64,6 +70,11 @@ class ConsoleSink:
             log.error("notify.console.render_failed", error=str(exc))
 
     # --- internals ---
+
+    def _today(self) -> date:
+        if self._location is None:
+            return datetime.now(UTC).date()
+        return clock.local_today(self._location)
 
     def _emit_refusal(self, rec: Recommendation) -> None:
         body = rec.refusal_reason or "(no reason provided)"
@@ -91,7 +102,9 @@ class ConsoleSink:
         citations_by_index: dict[str, int] = {}
         self._emit_action_section("This week", rec.weekly_actions, citations_by_index)
         self._emit_action_section(
-            _monthly_heading(rec.monthly_actions), rec.monthly_actions, citations_by_index
+            _monthly_heading(rec.monthly_actions, today=self._today()),
+            rec.monthly_actions,
+            citations_by_index,
         )
 
         if rec.notes:
@@ -161,18 +174,18 @@ def build_sinks(config: AppConfig) -> list[Sink]:
     """
     sinks: list[Sink] = []
     for name in config.notify.sinks:
-        sink = _build_one(name)
+        sink = _build_one(name, config.location)
         if sink is not None:
             sinks.append(sink)
     if not sinks:
         # Always have something so the user sees output. Default to console.
-        sinks.append(ConsoleSink())
+        sinks.append(ConsoleSink(location=config.location))
     return sinks
 
 
-def _build_one(name: SinkName) -> Sink | None:
+def _build_one(name: SinkName, location: LocationConfig) -> Sink | None:
     if name == "console":
-        return ConsoleSink()
+        return ConsoleSink(location=location)
     log.warning("notify.unknown_sink", name=name)
     return None
 
