@@ -19,11 +19,10 @@ Provider selection (Gemini vs. Anthropic) is decoupled behind the
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from lawn_agents import bridges, synthesis
+from lawn_agents import bridges, clock, synthesis
 from lawn_agents.agents import drought, knowledge, research, soiltemp, weather
 from lawn_agents.llm import build_chat_model, parse_router_intent
 from lawn_agents.logging import get_logger
@@ -209,7 +208,8 @@ def fetch_conditions(
         weather=weather_snap,
         soil=soil_snap,
         drought=drought_snap,
-        as_of=datetime.now(UTC),
+        # Local, not UTC: the models read as_of as "today" (#91).
+        as_of=clock.local_now(config.location),
     )
 
 

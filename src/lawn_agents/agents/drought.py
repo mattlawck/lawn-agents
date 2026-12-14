@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from lawn_agents.clock import local_today
 from lawn_agents.logging import get_logger
 from lawn_agents.models import DroughtSnapshot
 
@@ -87,7 +88,9 @@ def snapshot(config: AppConfig) -> DroughtSnapshot | None:
 
     with client:
         rows = _try(
-            lambda: _fetch_recent_county_stats(client, fips, weeks=LOOKBACK_WEEKS),
+            lambda: _fetch_recent_county_stats(
+                client, fips, end=local_today(config.location), weeks=LOOKBACK_WEEKS
+            ),
             "USDM CountyStatistics fetch",
             errors,
         )
@@ -131,10 +134,9 @@ def _build_client(config: AppConfig) -> httpx.Client:
 
 
 def _fetch_recent_county_stats(
-    client: httpx.Client, fips: str, *, weeks: int
+    client: httpx.Client, fips: str, *, end: date, weeks: int
 ) -> list[dict[str, Any]]:
-    """Fetch CountyStatistics for the last `weeks` weeks (most-recent first)."""
-    end = date.today()
+    """Fetch CountyStatistics for the `weeks` weeks ending `end` (most-recent first)."""
     start = end - timedelta(weeks=weeks)
     response = client.get(
         "/CountyStatistics/GetDroughtSeverityStatisticsByAreaPercent",

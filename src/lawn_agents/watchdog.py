@@ -28,10 +28,9 @@ a stray task is cheap to delete.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from lawn_agents import reconcile, tasklog, todoist
+from lawn_agents import clock, reconcile, tasklog, todoist
 from lawn_agents.agents import soiltemp
 from lawn_agents.logging import get_logger
 
@@ -81,7 +80,8 @@ def run(
 
     Args:
         settings: Validated settings.
-        today: Evaluation date; defaults to the current UTC date.
+        today: Evaluation date; defaults to today at the lawn
+            (`location.timezone`), never the UTC date.
         client: Injected Todoist client (tests).
         create: When False, evaluate and report without writing. Useful
             for a dry run and for tests.
@@ -90,7 +90,7 @@ def run(
         A `WatchResult`. `spoke` is False on a quiet week, which is the
         expected outcome most of the time.
     """
-    today = today or datetime.now(UTC).date()
+    today = today or clock.local_today(settings.app.location)
 
     if not settings.app.todoist.enabled:
         log.info("watchdog.disabled")

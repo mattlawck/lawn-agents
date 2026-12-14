@@ -19,7 +19,6 @@ one place; it has its own planner-specific system prompt at
 from __future__ import annotations
 
 import calendar
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -255,7 +254,9 @@ def _planner_user_prompt(
     brand_bridge: str = "",
     weed_bridge: str = "",
 ) -> str:
-    now = datetime.now(UTC).date().isoformat()
+    # as_of is already in the lawn's timezone (orchestrator), so the
+    # prompt's <today> and conditions.as_of can never disagree (#91).
+    now = conditions.as_of.date().isoformat()
     bridges = "\n\n".join(b for b in (brand_bridge, weed_bridge) if b)
     bridge_block = f"\n\n{bridges}" if bridges else ""
     return (

@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from lawn_agents.clock import local_today
 from lawn_agents.logging import get_logger
 from lawn_agents.models import SoilSnapshot
 
@@ -88,7 +89,7 @@ def snapshot(config: AppConfig) -> SoilSnapshot | None:
         )
 
         payload = _try(
-            lambda: _fetch_sto_data(client, station.triplet),
+            lambda: _fetch_sto_data(client, station.triplet, end=local_today(config.location)),
             "soil temp data fetch",
             errors,
         )
@@ -254,7 +255,7 @@ class _ParsedSoilData:
     trail_moisture_4in: list[float] = field(default_factory=list)
 
 
-def _fetch_sto_data(client: httpx.Client, triplet: str) -> list[dict[str, Any]]:
+def _fetch_sto_data(client: httpx.Client, triplet: str, *, end: date) -> list[dict[str, Any]]:
     """Fetch daily STO + SMS values at 2" and 4" depth for the last week.
 
     AWDB element format: `elementCode:heightDepth:ordinal`. We request
@@ -262,7 +263,6 @@ def _fetch_sto_data(client: httpx.Client, triplet: str) -> list[dict[str, Any]]:
     and Soil Moisture (SMS). SMS is reported as volumetric water content
     percent (~0..50).
     """
-    end = date.today()
     start = end - timedelta(days=HISTORY_DAYS)
     response = client.get(
         "/data",
