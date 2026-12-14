@@ -196,7 +196,7 @@ class LanceDBStore:
 
         vector_dim = self._vector_dim
 
-        class ChunkRow(LanceModel):  # type: ignore[misc, no-any-unimported]
+        class ChunkRow(LanceModel):
             id: str
             content: str
             vector: Vector(vector_dim)  # type: ignore[valid-type]
