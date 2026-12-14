@@ -1,6 +1,6 @@
 # ADR 0006 — Provider abstraction (`ChatModel` Protocol) with Gemini default
 
-- **Status**: Accepted — 2026-05-23
+- **Status**: Superseded by [ADR 0013](./0013-remove-anthropic-provider.md) — 2026-12-14 (accepted 2026-05-23)
 - **Supersedes**: in part, [ADR 0001 — Direct Anthropic SDK](./0001-direct-anthropic-sdk.md)
 - **Deciders**: Matt
 

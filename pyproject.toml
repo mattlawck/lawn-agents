@@ -20,7 +20,6 @@ keywords = [
     "gemini",
     "google-genai",
     "ai-studio",
-    "anthropic",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -34,7 +33,6 @@ classifiers = [
 dependencies = [
     # ThinkingConfig(thinking_level=...) and the Gemini 3.x models (ADR 0012).
     "google-genai>=3.7,<4",
-    "anthropic>=0.40.0",
     "pydantic[email]>=2.9",
     "pydantic-settings>=2.6",
     # pydantic-settings reads `.env` into typed fields; this explicit dep

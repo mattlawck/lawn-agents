@@ -7,10 +7,9 @@ can be (HTTP fetches, RAG retrieval, output validation) and uses LLMs at
 only three points: intent routing, the relevance gate that fires on
 ambiguous retrieval, and final synthesis.
 
-Model IDs are config, not code (ADR 0006). The shipped default is
-Gemini 3.5 Flash-Lite for the router and Gemini 3.8 Flash for the
-synthesizer, each with its own `thinking_level` (ADR 0012); switching to
-Claude Sonnet + Opus is a two-line change in `config.yaml`. Everything
+Model IDs are config, not code. The router is Gemini 3.5 Flash-Lite and
+the synthesizer Gemini 3.8 Flash, each with its own `thinking_level`
+(ADR 0012); Gemini is the only provider (ADR 0013). Everything
 below refers to roles ("router", "synthesizer"), not to specific models.
 
 ## Modules
@@ -157,8 +156,8 @@ CI on every push, with no API calls.
 - `config.yaml` — the user's working copy, **gitignored**. Personal
   product choices and the seed URLs for labels they actually own belong
   here, not in the example (see ADR 0009's note on trust tiers).
-- `.env` — secrets only. `GEMINI_API_KEY` by default, or
-  `ANTHROPIC_API_KEY` when `models.provider` is `anthropic`. Gitignored.
+- `.env` — secrets only (`GEMINI_API_KEY`, optional
+  `TODOIST_API_TOKEN`). Gitignored.
 - `data/chemicals.yaml`, `data/weeds.yaml` — the vocabulary bridges.
   Committed: brand → active-ingredient mapping is on every label, and
   weed synonyms are public taxonomy. No secrets, no licensed content.

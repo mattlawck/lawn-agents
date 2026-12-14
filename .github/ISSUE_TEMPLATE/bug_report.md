@@ -24,7 +24,7 @@ assignees: []
 
 - Python version:
 - OS (macOS / Linux):
-- Provider (`gemini` / `anthropic`):
+- Models (`router` / `synthesizer` from config.yaml):
 - Relevant snippet of `config.yaml`:
 
 ```yaml

@@ -28,7 +28,7 @@ advisory is published and credited (unless you prefer anonymity).
 In-scope:
 
 - Source code in this repository.
-- The provider-abstraction layer (`src/lawn_agents/llm.py`) and how
+- The model layer (`src/lawn_agents/llm.py`) and how
   it handles API keys loaded from `.env` via Pydantic-Settings.
 - The research subagent (ADR 0005) and its domain-allowlist
   enforcement.

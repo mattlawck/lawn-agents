@@ -60,7 +60,6 @@ DEFAULT_CHEMICALS_PATH = Path("data/chemicals.yaml")
 DEFAULT_WEEDS_PATH = Path("data/weeds.yaml")
 DEFAULT_PROGRAM_PATH = Path("data/calendar.yaml")
 
-Provider = Literal["gemini", "anthropic"]
 ThinkingLevel = Literal["minimal", "low", "medium", "high"]
 
 
@@ -301,20 +300,14 @@ class ResearchConfig(BaseModel):
 
 
 class ModelsConfig(BaseModel):
-    """Provider selection plus model IDs for routing and synthesis.
-
-    `provider` picks which adapter `build_chat_model` constructs; the
-    corresponding `*_API_KEY` must be present in `.env`. See ADR 0006.
-    """
+    """Gemini model IDs and thinking depth for routing and synthesis (ADR 0012)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    provider: Provider = "gemini"
     router: str
     synthesizer: str
     # Gemini 3.x thinking depth per role. None = the model's default
-    # (`minimal` on Gemini 3.5 Flash-Lite). Ignored by the Anthropic
-    # adapter. See ADR 0012.
+    # (`minimal` on Gemini 3.5 Flash-Lite). See ADR 0012.
     router_thinking_level: ThinkingLevel | None = None
     synthesizer_thinking_level: ThinkingLevel | None = None
 
@@ -368,9 +361,8 @@ class AppConfig(BaseModel):
 class Settings(BaseSettings):
     """Top-level settings: secrets from `.env`, app config from `config.yaml`.
 
-    Both provider keys are optional at the env layer; a model validator
-    enforces that whichever provider is selected in
-    `config.yaml > models.provider` has its key present.
+    GEMINI_API_KEY is optional at the env layer so the error can say
+    exactly what to do; a model validator requires it.
     """
 
     model_config = SettingsConfigDict(
@@ -381,7 +373,6 @@ class Settings(BaseSettings):
     )
 
     gemini_api_key: SecretStr | None = Field(default=None, alias="GEMINI_API_KEY")
-    anthropic_api_key: SecretStr | None = Field(default=None, alias="ANTHROPIC_API_KEY")
     todoist_api_token: SecretStr | None = Field(default=None, alias="TODOIST_API_TOKEN")
     nws_user_agent: str | None = Field(default=None, alias="NWS_USER_AGENT")
     lawn_agents_index_dir: Path | None = Field(default=None, alias="LAWN_AGENTS_INDEX_DIR")
@@ -392,15 +383,9 @@ class Settings(BaseSettings):
     program: ProgramConfig = Field(default_factory=ProgramConfig)
 
     @model_validator(mode="after")
-    def _require_key_for_provider(self) -> Self:
-        provider = self.app.models.provider
-        key = self.gemini_api_key if provider == "gemini" else self.anthropic_api_key
-        if key is None:
-            env_name = "GEMINI_API_KEY" if provider == "gemini" else "ANTHROPIC_API_KEY"
-            msg = (
-                f"models.provider={provider!r} but {env_name} is unset. "
-                "Add it to .env (see .env.example)."
-            )
+    def _require_gemini_key(self) -> Self:
+        if self.gemini_api_key is None:
+            msg = "GEMINI_API_KEY is unset. Add it to .env (see .env.example)."
             raise ValueError(msg)
         return self
 

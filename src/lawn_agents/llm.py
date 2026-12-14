@@ -1,13 +1,12 @@
-"""Provider-agnostic chat-model interface.
+"""Chat-model interface and its Gemini adapter.
 
-Two adapters (`GeminiChat`, `AnthropicChat`) implement a single Protocol.
-The orchestrator depends on the Protocol, not on either SDK, so swapping
-providers is a config-file change. See ADR 0006.
+The orchestrator and planner depend on the `ChatModel` Protocol, not on
+the Gemini SDK. Gemini is the only adapter (ADR 0013 removed the unused
+Anthropic one); another provider is one new class behind the Protocol.
 """
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -40,8 +39,8 @@ class ChatModel(Protocol):
     """A chat model that can return either free-form text or a typed object.
 
     Adapters implement this Protocol structurally — no inheritance
-    required. The orchestrator depends only on this Protocol, so swapping
-    providers is a single line in `config.yaml`.
+    required. The orchestrator depends only on this Protocol, so adding a
+    provider means one new class, not changes across the pipeline.
     """
 
     def complete_text(self, *, system: str, user: str) -> str:
@@ -217,156 +216,33 @@ class GeminiChat:
         return response_model.model_validate_json(text)
 
 
-class AnthropicChat:
-    """`ChatModel` backed by Anthropic's official Python SDK.
-
-    Kept alongside `GeminiChat` so the user can A/B providers or fall
-    back without re-architecting. Phase 1 default is Gemini.
-    """
-
-    def __init__(self, *, api_key: str, model: str) -> None:
-        """Initialize the Anthropic client.
-
-        Args:
-            api_key: `console.anthropic.com` API key.
-            model: Model ID, e.g. `claude-sonnet-4-6` or `claude-opus-4-7`.
-        """
-        from anthropic import Anthropic
-
-        # The SDK default timeout is 10 minutes (intended for very long
-        # streaming requests). For our interactive CLI use case 60s is a
-        # better ceiling — user has lost interest long before then. The
-        # SDK still applies its default `max_retries=2` to transient
-        # 408/409/429/5xx + connection errors with exponential backoff,
-        # so 60s x ~3 attempts is the worst-case wall clock.
-        self._client = Anthropic(api_key=api_key, timeout=60.0)
-        self._model = model
-
-    def complete_text(self, *, system: str, user: str) -> str:
-        """See `ChatModel.complete_text`.
-
-        Sends `system` as a list with `cache_control: ephemeral` so the
-        SDK caches the system prompt server-side. Cache reads bill at
-        0.1x the base input rate; cache writes at 1.25x (5-min TTL).
-        Below the model's minimum cacheable-token threshold (1024 for
-        Sonnet 4.6, 4096 for Opus 4.7), Anthropic silently ignores the
-        flag — no error, no benefit. See `_log_anthropic_usage` for
-        `cache_read_input_tokens` / `cache_creation_input_tokens`
-        observability.
-        """
-        response = self._client.messages.create(
-            model=self._model,
-            max_tokens=1024,
-            system=[
-                {
-                    "type": "text",
-                    "text": system,
-                    "cache_control": {"type": "ephemeral"},
-                }
-            ],
-            messages=[{"role": "user", "content": user}],
-        )
-        _log_anthropic_usage(self._model, "complete_text", response)
-        for block in response.content:
-            if getattr(block, "type", None) == "text":
-                return str(getattr(block, "text", "")).strip()
-        return ""
-
-    def complete_structured[T: BaseModel](
-        self, *, system: str, user: str, response_model: type[T]
-    ) -> T:
-        """See `ChatModel.complete_structured`.
-
-        Both the system prompt and the tool definition carry
-        `cache_control: ephemeral`. Per Anthropic's docs, tools are
-        cached as one unit and live above system in the cache
-        hierarchy; placing the breakpoint on the (single) tool caches
-        the whole tools block. The system block caches independently.
-        """
-        tool_name = "respond"
-        tool_schema = response_model.model_json_schema()
-        response = self._client.messages.create(
-            model=self._model,
-            max_tokens=4096,
-            system=[
-                {
-                    "type": "text",
-                    "text": system,
-                    "cache_control": {"type": "ephemeral"},
-                }
-            ],
-            messages=[{"role": "user", "content": user}],
-            tools=[
-                {
-                    "name": tool_name,
-                    "description": "Return the structured response.",
-                    "input_schema": tool_schema,
-                    "cache_control": {"type": "ephemeral"},
-                }
-            ],
-            tool_choice={"type": "tool", "name": tool_name},
-        )
-        _log_anthropic_usage(self._model, "complete_structured", response)
-        for block in response.content:
-            if getattr(block, "type", None) == "tool_use":
-                payload = getattr(block, "input", None)
-                if payload is None:
-                    continue
-                if isinstance(payload, str):
-                    return response_model.model_validate_json(payload)
-                return response_model.model_validate(payload)
-        msg = "Anthropic response did not include a tool_use block."
-        raise RuntimeError(msg)
-
-
 def build_chat_model(role: ChatRole, settings: Settings) -> ChatModel:
     """Construct a `ChatModel` for the given role from validated settings.
 
     Args:
         role: Which model to build — the cheap router or the synthesizer.
-        settings: Validated `Settings` (knows the provider and both keys).
+        settings: Validated `Settings`.
 
     Returns:
-        A `GeminiChat` or `AnthropicChat` instance, typed as `ChatModel`.
+        A `GeminiChat`, typed as `ChatModel`.
 
     Raises:
-        ValueError: If the configured provider is unknown or its API key
-            is missing.
+        ValueError: If GEMINI_API_KEY is missing.
     """
-    provider = settings.app.models.provider
     models = settings.app.models
     model_id = models.router if role == "router" else models.synthesizer
     thinking_level = (
         models.router_thinking_level if role == "router" else models.synthesizer_thinking_level
     )
 
-    if provider == "gemini":
-        if settings.gemini_api_key is None:
-            msg = "provider=gemini but GEMINI_API_KEY is unset. Add it to .env (see .env.example)."
-            raise ValueError(msg)
-        return GeminiChat(
-            api_key=settings.gemini_api_key.get_secret_value(),
-            model=model_id,
-            thinking_level=thinking_level,
-        )
-    if provider == "anthropic":
-        if settings.anthropic_api_key is None:
-            msg = (
-                "provider=anthropic but ANTHROPIC_API_KEY is unset. "
-                "Add it to .env (see .env.example)."
-            )
-            raise ValueError(msg)
-        return AnthropicChat(
-            api_key=settings.anthropic_api_key.get_secret_value(),
-            model=model_id,
-        )
-    # Unreachable per the Literal["gemini", "anthropic"] type. The
-    # explicit raise (rather than `assert_never`) keeps CodeQL's
-    # py/mixed-returns from flagging a potential None fall-through;
-    # the `type: ignore` suppresses mypy's warn_unreachable at this
-    # defensive guard.
-    msg = f"unsupported provider: {provider!r}"  # type: ignore[unreachable]
-    raise ValueError(msg)
+    if settings.gemini_api_key is None:
+        msg = "GEMINI_API_KEY is unset. Add it to .env (see .env.example)."
+        raise ValueError(msg)
+    return GeminiChat(
+        api_key=settings.gemini_api_key.get_secret_value(),
+        model=model_id,
+        thinking_level=thinking_level,
+    )
 
 
 def _log_gemini_usage(model: str, op: str, response: object) -> None:
@@ -388,23 +264,6 @@ def _log_gemini_usage(model: str, op: str, response: object) -> None:
     )
 
 
-def _log_anthropic_usage(model: str, op: str, response: object) -> None:
-    """Emit a structlog event with Anthropic token usage + request_id."""
-    usage = getattr(response, "usage", None)
-    if usage is None:
-        return
-    log.info(
-        "llm.anthropic_usage",
-        model=model,
-        op=op,
-        request_id=getattr(response, "_request_id", None),
-        input_tokens=getattr(usage, "input_tokens", None),
-        output_tokens=getattr(usage, "output_tokens", None),
-        cache_read_input_tokens=getattr(usage, "cache_read_input_tokens", None),
-        cache_creation_input_tokens=getattr(usage, "cache_creation_input_tokens", None),
-    )
-
-
 def classify_llm_error(exc: BaseException) -> tuple[str, str]:
     """Classify a provider-SDK exception for structlog + user-facing messaging.
 
@@ -418,55 +277,17 @@ def classify_llm_error(exc: BaseException) -> tuple[str, str]:
       → "try again"; server → "API is having issues").
 
     Keeps SDK imports inside this module so callers (orchestrator,
-    planner) stay decoupled from provider SDKs per ADR 0006. Lazy
-    imports also mean the function doesn't pay the cost of loading a
-    provider SDK that isn't installed.
-
-    Anthropic docs explicitly recommend catching typed SDK classes
-    rather than string-matching error messages:
-    https://platform.claude.com/docs/en/api/errors#sdk-error-types
+    planner) stay decoupled from the provider SDK.
     """
-    # Anthropic: import lazily so we don't force a dep load when the
-    # configured provider is Gemini. `contextlib.suppress(ImportError)`
-    # is the idiomatic "this branch is optional if the SDK isn't
-    # installed" pattern — also satisfies CodeQL's `py/empty-except`
-    # check, which can't tell that the `pass` was intentional.
-    with contextlib.suppress(ImportError):
-        import anthropic
+    from google.genai import errors as genai_errors
 
-        if isinstance(exc, anthropic.AuthenticationError):
-            return ("auth_failed", "API authentication failed; check your ANTHROPIC_API_KEY.")
-        if isinstance(exc, anthropic.PermissionDeniedError):
-            return ("permission_denied", "API key lacks permission for this resource.")
-        if isinstance(exc, anthropic.RateLimitError):
-            return (
-                "rate_limited",
-                "Hit the Anthropic rate limit; try again in a moment.",
-            )
-        if isinstance(exc, anthropic.APIConnectionError):
-            return (
-                "connection_failed",
-                "Could not reach Anthropic; check your network connection.",
-            )
-        if isinstance(exc, anthropic.InternalServerError):
-            return (
-                "server_error",
-                "Anthropic API is having issues; please try again shortly.",
-            )
-        if isinstance(exc, anthropic.BadRequestError):
-            return ("bad_request", f"Anthropic rejected the request: {exc}")
-
-    # Gemini / google-genai.
-    with contextlib.suppress(ImportError):
-        from google.genai import errors as genai_errors
-
-        if isinstance(exc, genai_errors.ServerError):
-            return (
-                "server_error",
-                "Gemini API is having issues; please try again shortly.",
-            )
-        if isinstance(exc, genai_errors.ClientError):
-            return ("client_error", f"Gemini rejected the request: {exc}")
+    if isinstance(exc, genai_errors.ServerError):
+        return (
+            "server_error",
+            "Gemini API is having issues; please try again shortly.",
+        )
+    if isinstance(exc, genai_errors.ClientError):
+        return ("client_error", f"Gemini rejected the request: {exc}")
 
     # Fallback — unknown exception. Caller still gets a structured event
     # and a meaningful (if generic) refusal reason.

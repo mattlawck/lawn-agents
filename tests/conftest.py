@@ -37,4 +37,3 @@ def _isolate_env(
     """
     monkeypatch.chdir(tmp_path_factory.mktemp("cwd"))
     monkeypatch.setenv("GEMINI_API_KEY", "test-dummy")
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-dummy")
