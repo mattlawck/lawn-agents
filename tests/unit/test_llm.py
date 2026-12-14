@@ -327,7 +327,7 @@ class TestGeminiClientRetryConfig:
 
         monkeypatch.setattr(genai.Client, "__init__", spy_init)
         try:
-            GeminiChat(api_key="test-dummy", model="gemini-2.5-flash")
+            GeminiChat(api_key="test-dummy", model="gemini-3.8-flash")
         finally:
             monkeypatch.setattr(genai.Client, "__init__", original_init)
 
@@ -336,6 +336,9 @@ class TestGeminiClientRetryConfig:
         assert isinstance(http_options, types.HttpOptions)
         assert http_options.retry_options is not None
         assert isinstance(http_options.retry_options, types.HttpRetryOptions)
+        # google-genai 3.x defaults to v1, which doesn't serve context
+        # caching; without the pin every cache create would fail.
+        assert http_options.api_version == "v1beta"
 
 
 class TestAnthropicClientConfig:

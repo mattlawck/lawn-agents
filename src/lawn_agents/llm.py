@@ -32,6 +32,8 @@ log = get_logger(__name__)
 # our prompt sizes.
 _GEMINI_CACHE_TTL = "3600s"
 _GEMINI_CACHE_DISPLAY_NAME_PREFIX = "lawn-agents-"
+# google-genai 3.x defaults the Developer API to v1, which has no `caches`.
+GEMINI_API_VERSION = "v1beta"
 
 
 class ChatModel(Protocol):
@@ -78,9 +80,16 @@ class GeminiChat:
         # 60.0s max delay, exp_base=2.0, jitter=1.0. We were silently
         # failing on transient 503s before this because retry_options was
         # unset; see fix/synth-retry-on-5xx.
+        #
+        # api_version is pinned to v1beta: google-genai 3.0 moved the
+        # default to v1, which does not serve context caching (`caches`),
+        # and the system-prompt cache below depends on it.
         self._client = genai.Client(
             api_key=api_key,
-            http_options=types.HttpOptions(retry_options=types.HttpRetryOptions()),
+            http_options=types.HttpOptions(
+                api_version=GEMINI_API_VERSION,
+                retry_options=types.HttpRetryOptions(),
+            ),
         )
         self._model = model
         self._thinking_level = thinking_level
