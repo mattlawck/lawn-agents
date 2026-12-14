@@ -32,7 +32,8 @@ classifiers = [
     "Operating System :: MacOS",
 ]
 dependencies = [
-    "google-genai>=0.3",
+    # ThinkingConfig(thinking_level=...) and the Gemini 3.x models (ADR 0012).
+    "google-genai>=2.6",
     "anthropic>=0.40.0",
     "pydantic[email]>=2.9",
     "pydantic-settings>=2.6",
@@ -188,6 +189,9 @@ filterwarnings = [
     # Strict for our code, lenient for vendored libs we can't patch.
     "ignore::DeprecationWarning:google\\..*",
     "ignore::DeprecationWarning:pydantic\\..*",
+    # trafilatura >=2.4 probes urllib3.contrib.socks and handles the
+    # ImportError, but urllib3 warns first. We never use a SOCKS proxy.
+    "ignore:SOCKS support in urllib3 requires:urllib3.exceptions.DependencyWarning",
 ]
 
 [tool.coverage.run]
