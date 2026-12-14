@@ -3,8 +3,10 @@
 version: 2
 
 updates:
-  # Python runtime + dev deps from pyproject.toml.
-  - package-ecosystem: "pip"
+  # Python runtime + dev deps. The `uv` ecosystem bumps versions in
+  # uv.lock itself; under `pip`, only security fixes and pyproject range
+  # changes ever reached the lock, so it drifted ~20 releases behind.
+  - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"
@@ -12,6 +14,11 @@ updates:
       time: "06:00"
       timezone: "America/New_York"
     open-pull-requests-limit: 5
+    # Supply-chain buffer: don't propose a release until it has been
+    # public for a week (a month for majors). Security updates ignore this.
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
     labels:
       - "dependencies"
       - "python"
@@ -25,16 +32,15 @@ updates:
           - "minor"
           - "patch"
     ignore:
-      # ML libs move fast and version pins matter for reproducibility.
-      # Let mypy/pytest auto-bump; treat torch + lancedb pins as manual.
+      # The LanceDB on-disk format is the corpus index; a major bump can
+      # mean re-ingesting, so take those by hand.
       - dependency-name: "lancedb"
         update-types: ["version-update:semver-major"]
-      - dependency-name: "sentence-transformers"
-        update-types: ["version-update:semver-major"]
 
-  # GitHub Actions versions in .github/workflows/*.yml.
-  # Hook pins rot silently otherwise: ruff sat at v0.8.4 here while the
-  # venv resolved 0.15.14, and the two formatters disagreed.
+  # Hook pins in .pre-commit-config.yaml. They rot silently otherwise:
+  # ruff sat at v0.8.4 here while the venv resolved 0.15.14, and the two
+  # formatters disagreed. The ruff hook bump arrives as its own PR; merge
+  # it together with the matching ruff bump in uv.lock.
   - package-ecosystem: "pre-commit"
     directory: "/"
     schedule:
@@ -49,6 +55,7 @@ updates:
       prefix: "chore(hooks)"
       include: "scope"
 
+  # GitHub Actions versions in .github/workflows/*.yml.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
